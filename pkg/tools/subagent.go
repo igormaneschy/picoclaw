@@ -3,9 +3,11 @@ package tools
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/sipeed/picoclaw/pkg/logger"
 	"github.com/sipeed/picoclaw/pkg/providers"
 )
 
@@ -26,6 +28,7 @@ type SubagentManager struct {
 	mu             sync.RWMutex
 	provider       providers.LLMProvider
 	defaultModel   string
+	modelResolver  func(agentID string) (string, bool)
 	workspace      string
 	tools          *ToolRegistry
 	maxIterations  int
@@ -34,6 +37,33 @@ type SubagentManager struct {
 	hasMaxTokens   bool
 	hasTemperature bool
 	nextID         int
+}
+
+// SetModelResolver allows resolving a target agent ID to a model alias/name.
+// When configured, Spawn with agent_id will use the resolved model instead of
+// the manager's default model.
+func (sm *SubagentManager) SetModelResolver(resolve func(agentID string) (string, bool)) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	sm.modelResolver = resolve
+}
+
+func (sm *SubagentManager) resolveTaskModel(agentID string) string {
+	sm.mu.RLock()
+	resolver := sm.modelResolver
+	defaultModel := sm.defaultModel
+	sm.mu.RUnlock()
+
+	if resolver != nil {
+		if model, ok := resolver(agentID); ok {
+			model = strings.TrimSpace(model)
+			if model != "" {
+				return model
+			}
+		}
+	}
+
+	return defaultModel
 }
 
 func NewSubagentManager(
@@ -149,6 +179,13 @@ After completing the task, provide a clear summary of what was done.`
 	hasTemperature := sm.hasTemperature
 	sm.mu.RUnlock()
 
+	model := sm.resolveTaskModel(task.AgentID)
+	logger.InfoCF("toolloop", "Subagent model selected",
+		map[string]any{
+			"target_agent": task.AgentID,
+			"model":        model,
+		})
+
 	var llmOptions map[string]any
 	if hasMaxTokens || hasTemperature {
 		llmOptions = map[string]any{}
@@ -162,7 +199,7 @@ After completing the task, provide a clear summary of what was done.`
 
 	loopResult, err := RunToolLoop(ctx, ToolLoopConfig{
 		Provider:      sm.provider,
-		Model:         sm.defaultModel,
+		Model:         model,
 		Tools:         tools,
 		MaxIterations: maxIter,
 		LLMOptions:    llmOptions,

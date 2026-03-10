@@ -221,6 +221,19 @@ func registerSharedTools(
 		if cfg.Tools.IsToolEnabled("spawn") {
 			if cfg.Tools.IsToolEnabled("subagent") {
 				subagentManager := tools.NewSubagentManager(provider, agent.Model, agent.Workspace)
+				subagentManager.SetModelResolver(func(targetAgentID string) (string, bool) {
+					if strings.TrimSpace(targetAgentID) == "" {
+						return "", false
+					}
+					targetAgent, ok := registry.GetAgent(targetAgentID)
+					if !ok || targetAgent == nil {
+						return "", false
+					}
+					if strings.TrimSpace(targetAgent.Model) == "" {
+						return "", false
+					}
+					return targetAgent.Model, true
+				})
 				subagentManager.SetLLMOptions(agent.MaxTokens, agent.Temperature)
 				spawnTool := tools.NewSpawnTool(subagentManager)
 				currentAgentID := agentID
